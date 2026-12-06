@@ -68,10 +68,9 @@ def test_get_mimit_dataset_with_progress(monkeypatch):
     monkeypatch.setattr(ds.fm, "download_csv", lambda name, timeout=60.0, on_progress=None: (
         fake_anag if "anagrafica" in name else fake_prezzi
     ))
-    def senza_copia(*a, **k):
-        raise OSError("copia non raggiungibile")
-
-    monkeypatch.setattr(ds.fm, "download_dati", senza_copia)
+    monkeypatch.setattr(ds.fm, "download_dati", lambda name, timeout=30.0, on_progress=None: (
+        b"Estrazione del 2000-01-01\n" + (fake_anag if "anagrafica" in name else fake_prezzi)  # vecchia: scartata
+    ))
 
     (anag_b, src_a), (prezzi_b, src_p) = ds.get_mimit_dataset(lambda pct, label: progress_updates.append(pct))
 
@@ -79,7 +78,7 @@ def test_get_mimit_dataset_with_progress(monkeypatch):
     assert prezzi_b == fake_prezzi
     assert src_a == "scaricato"
     assert src_p == "scaricato"
-    assert ds.fonte_download() == ds.FONTE_SITO  # senza copia: scaricati dal MIMIT
+    assert ds.fonte_download() == ds.FONTE_SITO  # copia vecchia: scaricati dal MIMIT
     assert len(progress_updates) > 0
     assert progress_updates[0] == 0 and progress_updates[-1] == 100
 
@@ -174,9 +173,9 @@ def test_origine_da_ip():
         assert origine == ROMA and nota == "Roma (ripiego)"
 
 
-def test_get_mimit_dataset_copia_vecchia_e_mimit_in_background(monkeypatch):
-    """Copia del branch dati vecchia: la pagina la usa subito, con l'avviso; il MIMIT si prova in background,
-    uno alla volta e al massimo ogni 15 minuti; quando risponde, i suoi file prendono il posto della copia."""
+def test_get_mimit_dataset_mimit_giu_poi_in_background(monkeypatch):
+    """Copia vecchia e sito MIMIT che non risponde: copia con l'avviso; dopo 15 minuti la pagina usa subito la copia
+    e il MIMIT si prova in background, uno alla volta; quando risponde, i suoi file prendono il posto della copia."""
     import ui.data_service as ds
 
     ds.clear_all_caches()
@@ -193,24 +192,21 @@ def test_get_mimit_dataset_copia_vecchia_e_mimit_in_background(monkeypatch):
     (anag_b, _), (prezzi_b, _) = ds.get_mimit_dataset()
     assert anag_b == copia and prezzi_b == copia
     assert ds.dati_vecchi() and ds.fonte_download() == ds.FONTE_VECCHIA
-    assert tentativi == [] and len(in_attesa) == 1  # la pagina non aspetta il MIMIT: un solo controllo
-    in_attesa.pop()()
-    assert tentativi == [ds.ANAG_FILE]  # il MIMIT non risponde: resta la copia
-    assert ds.dati_vecchi()
+    assert tentativi == [ds.ANAG_FILE] and in_attesa == []  # dopo il primo errore il secondo file non riprova
 
     # nei 15 minuti dopo la copia resta in memoria e il MIMIT non si riprova
     ds.get_mimit_dataset()
-    assert in_attesa == []
+    assert tentativi == [ds.ANAG_FILE] and in_attesa == []
 
-    # scaduta la pausa: si riprende la copia (magari aggiornata a mano) e si riprova il MIMIT, che ora risponde
+    # scaduta la pausa: la pagina usa subito la copia e il MIMIT si prova in background, una volta sola
     for name in list(ds._RIPROVA_MIMIT):
         ds._RIPROVA_MIMIT[name] = pd.Timestamp("2000-01-01", tz="Europe/Rome")
     ds._CONTROLLO_MIMIT["dopo"] = None
-    monkeypatch.setattr(ds.fm, "download_csv", lambda name, timeout=60.0, on_progress=None: b"nuovi|x")
     (anag_b, _), (prezzi_b, _) = ds.get_mimit_dataset()
-    assert anag_b == prezzi_b == copia and len(in_attesa) == 1
+    assert anag_b == prezzi_b == copia and tentativi == [ds.ANAG_FILE] and len(in_attesa) == 1
+    monkeypatch.setattr(ds.fm, "download_csv", lambda name, timeout=60.0, on_progress=None: b"nuovi|x")
     in_attesa.pop()()
-    assert not ds.dati_vecchi() and ds.fonte_download() == ds.FONTE_SITO
+    assert not ds.dati_vecchi() and ds.fonte_download() == ds.FONTE_SITO and not ds._CONTROLLO_MIMIT["giu"]
     (anag_b, _), (prezzi_b, _) = ds.get_mimit_dataset()  # il giro dopo usa i file del MIMIT
     assert anag_b == prezzi_b == b"nuovi|x"
     ds.clear_all_caches()

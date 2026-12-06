@@ -114,10 +114,10 @@ FONTE_VECCHIA = "dalla copia GitHub del giorno prima (il sito del MIMIT non risp
 _RIPROVA_MIMIT: dict[str, pd.Timestamp] = {}
 RIPROVA_MIMIT_DOPO = pd.Timedelta(minutes=15)
 NOTA_DATI_VECCHI = ("Il sito del MIMIT non risponde: i prezzi sono quelli dell'aggiornamento precedente, "
-                    "salvati nella copia GitHub. L'app riprova da sola ogni 15 minuti, senza farti aspettare.")
-# Controllo del sito MIMIT in background (quando la copia del branch `dati` è vecchia): uno alla volta,
-# al massimo ogni RIPROVA_MIMIT_DOPO per tutto il server.
-_CONTROLLO_MIMIT: dict[str, Any] = {"in_corso": False, "dopo": None}
+                    "salvati nella copia GitHub. L'app riprova da sola ogni 15 minuti.")
+# Controllo del sito MIMIT in background, dopo che non ha risposto («giu»): uno alla volta, al massimo ogni
+# RIPROVA_MIMIT_DOPO per tutto il server; finché non risponde la pagina usa subito la copia vecchia, senza aspettarlo.
+_CONTROLLO_MIMIT: dict[str, Any] = {"in_corso": False, "dopo": None, "giu": False}
 _LOCK_MIMIT = threading.Lock()
 
 
@@ -149,6 +149,7 @@ def _controlla_mimit() -> None:
         ora = pd.Timestamp.now(tz="Europe/Rome")
         for name, data in dati.items():
             _metti(name, data, ora, FONTE_SITO)
+        _CONTROLLO_MIMIT["giu"] = False
     except Exception:
         pass  # il MIMIT non risponde ancora: resta la copia vecchia, si riprova più tardi
     finally:
@@ -253,14 +254,12 @@ def get_mimit_dataset(
 
         update_progress(0, "Scarico i prezzi…")
 
-        mimit_giu: list[Exception] = []  # errore del sito MIMIT: per il secondo file non si riprova
-
         def scarica(name: str, da: int, etichetta: str) -> bytes:
-            """Sempre la copia del branch `dati`, se c'è; avanza il cerchio da `da` a `da` + 50.
+            """Copia del branch `dati` se è di oggi, altrimenti il sito MIMIT; avanza il cerchio da `da` a `da` + 50.
 
-            Se la copia è vecchia la si usa lo stesso (con un avviso) e la si tiene in memoria solo
-            RIPROVA_MIMIT_DOPO; intanto il sito MIMIT si prova in background, senza far aspettare la pagina.
-            Solo senza copia si scarica dal MIMIT mentre la pagina aspetta."""
+            Se il sito MIMIT non risponde si usa la copia vecchia (con un avviso), tenuta in memoria solo
+            RIPROVA_MIMIT_DOPO; da lì in poi, finché il MIMIT non torna, la pagina usa subito la copia e il MIMIT
+            si prova in background, senza farla aspettare."""
             def on_progress(read: int, total: int):
                 update_progress(da + (min(50, int(read / total * 50)) if total else 25), etichetta)
 
@@ -271,19 +270,20 @@ def get_mimit_dataset(
                     return _metti(name, copia, ora, FONTE_DATI)
             except Exception:
                 pass  # copia non raggiungibile: si scarica dal MIMIT
-            if copia is not None:
-                # copia vecchia: la pagina la usa subito e il sito MIMIT si prova in background
+            if copia is not None and _CONTROLLO_MIMIT["giu"]:
+                # il MIMIT non rispondeva: la pagina usa subito la copia vecchia e il MIMIT si prova in background
                 copia = _metti(name, copia, ora, FONTE_VECCHIA)
                 controlla_mimit_in_background(ora)
                 return copia
             try:
-                if mimit_giu:
-                    raise mimit_giu[0]
                 data = fm.download_csv(name, on_progress=on_progress)
-            except Exception as e:
-                if not mimit_giu:
-                    mimit_giu.append(e)
-                raise
+            except Exception:
+                with _LOCK_MIMIT:  # niente nuovo tentativo, nemmeno in background, prima di RIPROVA_MIMIT_DOPO
+                    _CONTROLLO_MIMIT.update(giu=True, dopo=ora + RIPROVA_MIMIT_DOPO)
+                if copia is None:
+                    raise
+                return _metti(name, copia, ora, FONTE_VECCHIA)
+            _CONTROLLO_MIMIT["giu"] = False
             return _metti(name, data, ora, FONTE_SITO)
 
         if cached_a is None:
@@ -312,7 +312,7 @@ def clear_all_caches() -> None:
     _CACHE_MIMIT.clear()
     _FONTE_MIMIT.clear()
     _RIPROVA_MIMIT.clear()
-    _CONTROLLO_MIMIT.update(in_corso=False, dopo=None)
+    _CONTROLLO_MIMIT.update(in_corso=False, dopo=None, giu=False)
     brent_yahoo.clear()
     brent_score.clear()
 
