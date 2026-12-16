@@ -1,7 +1,7 @@
 """Tiene sveglia l'app su Streamlit Community Cloud: la apre con Chromium e, se dorme, tocca il pulsante per riaccenderla.
 
 Streamlit Cloud spegne le app dopo qualche ora senza visite: chi la apre (anche dall'icona dell'app installata) vede
-«This app has gone to sleep». Lanciato ogni 6 ore da .github/workflows/sveglia.yml. Tocca anche il pulsante d'avvio,
+«This app has gone to sleep». Lanciato ogni ora da .github/workflows/sveglia.yml. Tocca anche il pulsante d'avvio,
 così i dati del giorno restano già in memoria per chi arriva dopo (la posizione non c'è: l'app usa la stima o Roma).
 
     python scripts/sveglia.py [indirizzo]

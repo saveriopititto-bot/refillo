@@ -1,15 +1,20 @@
 name: Sveglia app
 
-# Ogni 6 ore apre l'app su Streamlit Community Cloud con Chromium e, se dorme, la riaccende
+# Ogni ora apre l'app su Streamlit Community Cloud con Chromium e, se dorme, la riaccende
 # (scripts/sveglia.py): chi la apre, anche dall'icona dell'app installata, la trova già pronta.
-# Non scrive niente nel repository.
+# Non scrive niente nel repository. L'orario è ogni ora perché GitHub ritarda o salta molte esecuzioni
+# programmate: con «ogni 6 ore» partiva meno di 2 volte al giorno e trovava quasi sempre l'app già spenta.
 on:
   schedule:
-    - cron: "23 */6 * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: sveglia
+  cancel-in-progress: true
 
 jobs:
   sveglia:
